@@ -21,6 +21,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 
+def _csv(name, default=""):
+    """Read a comma-separated env var into a list of non-empty strings."""
+    return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
+
+
+# Public hostname injected by the Kuberns platform (e.g. my-api.kuberns.cloud).
+DEPLOYMENT_HOSTNAME = os.getenv("DEPLOYMENT_HOSTNAME", "").strip()
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
@@ -28,9 +37,12 @@ load_dotenv(BASE_DIR / ".env")
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-change-me-in-env")
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv("DJANGO_DEBUG", "true").lower() == "true"
+# Never debug on a deployed host, whatever a leftover local .env says.
+DEBUG = os.getenv("DJANGO_DEBUG", "true").lower() == "true" and not DEPLOYMENT_HOSTNAME
 
-ALLOWED_HOSTS = ["127.0.0.1", "localhost", "::1"]
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "::1"] + _csv("DJANGO_ALLOWED_HOSTS")
+if DEPLOYMENT_HOSTNAME:
+    ALLOWED_HOSTS.append(DEPLOYMENT_HOSTNAME)
 
 
 # Application definition
@@ -173,11 +185,19 @@ REST_FRAMEWORK = {
     },
 }
 
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
+# Comma-separated list of frontend origins allowed to call the API.
+CORS_ALLOWED_ORIGINS = _csv(
+    "CORS_ALLOWED_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173",
+)
 CORS_ALLOW_CREDENTIALS = True
+
+# Trusted origins for CSRF checks (scheme://host). The deployed API origin is added automatically.
+CSRF_TRUSTED_ORIGINS = _csv("CSRF_TRUSTED_ORIGINS")
+if DEPLOYMENT_HOSTNAME:
+    CSRF_TRUSTED_ORIGINS.append(f"https://{DEPLOYMENT_HOSTNAME}")
+    # Platform terminates TLS in front of the app; trust its forwarded proto.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 EMAIL_HOST = os.getenv("EMAIL_HOST", "")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
