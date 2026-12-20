@@ -6,12 +6,6 @@ import {
 } from 'lucide-react'
 import { api } from './api'
 
-const demoProducts = [
-  { id: '1', name: 'Aster Lounge Chair', category: { name: 'Living room' }, price: '24900', material: 'Oak & woven fabric', stock_quantity: 8, image: 'https://images.unsplash.com/photo-1567538096630-e0c55bd6374c?auto=format&fit=crop&w=900&q=85' },
-  { id: '2', name: 'Linea Dining Table', category: { name: 'Dining' }, price: '48900', material: 'Solid walnut', stock_quantity: 5, image: 'https://images.unsplash.com/photo-1577140917170-285929fb55b7?auto=format&fit=crop&w=900&q=85' },
-  { id: '3', name: 'Solace Modular Sofa', category: { name: 'Living room' }, price: '68900', material: 'Bouclé & teak', stock_quantity: 4, image: 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&w=900&q=85' },
-  { id: '4', name: 'Noma Bedside Table', category: { name: 'Bedroom' }, price: '16900', material: 'Ash wood', stock_quantity: 11, image: 'https://images.unsplash.com/photo-1538688423619-a81d3f23454b?auto=format&fit=crop&w=900&q=85' },
-]
 
 class FrontendErrorBoundary extends Component {
   constructor(props) {
@@ -96,7 +90,7 @@ function ProductCard({ product, addToCart }) {
 }
 
 function Home({ addToCart }) {
-  const [products, setProducts] = useState(demoProducts)
+  const [products, setProducts] = useState([])
   useEffect(() => {
     api.get('/api/catalog/products/').then(({ data }) => {
       const items = data.results || data
@@ -132,17 +126,17 @@ function Home({ addToCart }) {
 }
 
 function Shop({ addToCart }) {
-  const [products, setProducts] = useState(demoProducts)
+  const [products, setProducts] = useState([])
   const [query, setQuery] = useState('')
   useEffect(() => {
     api.get('/api/catalog/products/', { params: query ? { search: query } : {} })
       .then(({ data }) => setProducts(data.results || data))
-      .catch(() => setProducts(demoProducts))
+      .catch(() => setProducts([]))
   }, [query])
   return <main className="shop-page">
     <div className="shop-heading"><p className="eyebrow">All collections</p><h1>Furniture for every room</h1></div>
     <div className="shop-toolbar"><label className="search-box"><Search /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search furniture" /></label><span>{products.length} pieces</span></div>
-    <div className="product-grid shop-grid">{(products.length ? products : demoProducts).map(product => <ProductCard key={product.id} product={product} addToCart={addToCart} />)}</div>
+    <div className="product-grid shop-grid">{products.map(product => <ProductCard key={product.id} product={product} addToCart={addToCart} />)}</div>
   </main>
 }
 
@@ -570,14 +564,13 @@ function Assistant({ onApprovedCartAction, onLoginRequired }) {
   </main>
 }
 
-function CartDrawer({ open, close, items, setItems }) {
+function CartDrawer({ open, close, items, changeItem, removeItem }) {
   const subtotal = items.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0)
-  function change(id, delta) { setItems(current => current.map(item => item.id === id ? { ...item, quantity: Math.max(1, item.quantity + delta) } : item)) }
   if (!open) return null
   return <div className="drawer-backdrop" onMouseDown={close}><aside className="cart-drawer" onMouseDown={e => e.stopPropagation()}>
     <div className="drawer-heading"><h2>Your bag</h2><button className="icon-button" onClick={close}><X /></button></div>
     <div className="cart-items">{items.length ? items.map(item => <div className="cart-item" key={item.id}>
-      <img src={item.image || item.images?.[0]?.image} alt={item.name} /><div><h3>{item.name}</h3><p>{money(item.price)}</p><div className="quantity"><button onClick={() => change(item.id, -1)}>−</button><span>{item.quantity}</span><button onClick={() => change(item.id, 1)}>+</button></div></div>
+      <img src={item.image || item.images?.[0]?.image} alt={item.name} /><div><h3>{item.name}</h3><p>{money(item.price)}</p><div className="quantity"><button onClick={() => changeItem(item, -1)}>−</button><span>{item.quantity}</span><button onClick={() => changeItem(item, 1)}>+</button><button onClick={() => removeItem(item)}>Remove</button></div></div>
     </div>) : <div className="empty-cart"><ShoppingBag /><h3>Your bag is empty</h3><p>Discover pieces designed to last.</p></div>}</div>
     {items.length > 0 && <div className="cart-footer"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div><button className="checkout-button" onClick={() => {
       close()
@@ -808,8 +801,10 @@ function ProductDetail({ addToCart }) {
   )
 }
 
-function Checkout() {
+function Checkout({ onComplete }) {
   const [done, setDone] = useState(false)
+  const [orderId, setOrderId] = useState(null)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reviewOpen, setReviewOpen] = useState(false)
   const [pendingDetails, setPendingDetails] = useState(null)
@@ -828,16 +823,26 @@ function Checkout() {
 
   async function confirmOrder() {
     setError('')
+    if (busy) return
+    setBusy(true)
     try {
-      await api.post('/api/orders/checkout/', {
-        ...pendingDetails,
-        human_confirmed: true,
-      })
+      let id = orderId
+      if (!id) {
+        const { data } = await api.post('/api/orders/checkout/', {
+          ...pendingDetails, human_confirmed: true,
+        })
+        id = data.id
+        setOrderId(id)
+        onComplete()
+      }
+      await api.post('/api/payments/initiate/', { order_id: id, method: 'cod' })
       setReviewOpen(false)
       setDone(true)
-    } catch (err) { setError(err.response?.data?.detail || err.response?.data?.cart || 'Checkout could not be completed.') }
+    } catch (err) {
+      setError(err.response?.data?.detail || err.response?.data?.cart || (orderId ? 'Order created. Retry payment setup.' : 'Checkout could not be completed. Please retry.'))
+    } finally { setBusy(false) }
   }
-  if (done) return <main className="success-page"><div><Sparkles /><p className="eyebrow">Order confirmed</p><h1>Thank you for your order.</h1><p>A confirmation will be sent to your email.</p></div></main>
+  if (done) return <main className="success-page"><div><Sparkles /><p className="eyebrow">Order confirmed</p><h1>Thank you for your order.</h1><p>Cash on delivery is pending payment.</p></div></main>
   if (reviewOpen) return (
     <main className="checkout-page">
       <section className="hitl-review">
@@ -851,14 +856,15 @@ function Checkout() {
         </dl>
         {error && <p className="form-error">{error}</p>}
         <div className="hitl-actions">
-          <button type="button" className="secondary-button" onClick={() => setReviewOpen(false)}>Back and edit</button>
-          <button type="button" className="checkout-button" onClick={confirmOrder}>Confirm and place order <ArrowRight /></button>
+          <button type="button" disabled={busy || !!orderId} className="secondary-button" onClick={() => setReviewOpen(false)}>Back and edit</button>
+          <button type="button" className="checkout-button" disabled={busy} onClick={confirmOrder}>{orderId ? 'Retry payment setup' : 'Confirm and place order'} <ArrowRight /></button>
         </div>
       </section>
     </main>
   )
   return <main className="checkout-page"><form className="checkout-form" onSubmit={submit}>
     <p className="eyebrow">Secure checkout</p><h1>Delivery details</h1>
+    <p>Payment method: Cash on delivery</p>
     <div className="form-grid"><label>Full name<input name="shipping_name" defaultValue={user?.display_name || `${user?.first_name || ''} ${user?.last_name || ''}`.trim()} required /></label><label>Email<input name="shipping_email" type="email" defaultValue={user?.email || ''} required /></label><label>Phone<input name="shipping_phone" defaultValue={user?.phone || ''} required /></label><label>City<input name="shipping_city" required /></label><label>Postal code<input name="shipping_postal_code" required /></label><label>Country<input name="shipping_country" required /></label></div>
     <label>Address<textarea name="shipping_address" required /></label>
     {error && <p className="form-error">{error}</p>}<button className="checkout-button" type="submit">Place order <ArrowRight /></button>
@@ -872,15 +878,49 @@ function AppContent() {
   const [authInitialMode, setAuthInitialMode] = useState('login')
   const [toast, setToast] = useState('')
   const [authRefresh, setAuthRefresh] = useState(0)
-  function addToCart(product) {
-    setCart(current => current.some(item => item.id === product.id) ? current.map(item => item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item) : [...current, { ...product, price: product.price, quantity: 1 }])
-    setCartOpen(true)
-    if (localStorage.getItem('access') && product.id) {
-      api.post('/api/cart/cart-items/', {
-        product: product.id,
-        quantity: 1,
-      }).catch(() => {})
+  async function loadCart() {
+    if (!localStorage.getItem('access')) { setCart([]); return }
+    const { data } = await api.get('/api/cart/')
+    setCart(data.cart_items.map(item => ({
+      ...item.product_details, id: item.id, productId: item.product, quantity: item.quantity,
+    })))
+  }
+
+  function reportError(err) {
+    const data = err.response?.data
+    setToast(data?.detail || Object.values(data || {}).flat().find(value => typeof value === 'string') || 'Could not update your bag. Please try again.')
+  }
+
+  useEffect(() => {
+    loadCart().catch(reportError)
+  }, [authRefresh])
+
+  async function addToCart(product) {
+    if (!localStorage.getItem('access')) {
+      setToast('Sign in to add items to your bag.')
+      openAuth('login')
+      return
     }
+    try {
+      await api.post('/api/cart/cart-items/', { product: product.id, quantity: 1 })
+      await loadCart()
+      setCartOpen(true)
+    } catch (err) { reportError(err) }
+  }
+
+  async function changeItem(item, delta) {
+    if (item.quantity + delta < 1) return
+    try {
+      await api.patch(`/api/cart/cart-items/${item.id}/`, { quantity: item.quantity + delta })
+      await loadCart()
+    } catch (err) { reportError(err) }
+  }
+
+  async function removeItem(item) {
+    try {
+      await api.delete(`/api/cart/cart-items/${item.id}/`)
+      await loadCart()
+    } catch (err) { reportError(err) }
   }
   const count = cart.reduce((sum, item) => sum + item.quantity, 0)
 
@@ -895,31 +935,9 @@ function AppContent() {
     window.setTimeout(() => setAuthOpen(true), 120)
   }
 
-  function handleApprovedAssistantAction(action, cartItem) {
-    const payload = action.payload || {}
-    const productId = action.product || payload.product_id
-    const qty = cartItem?.quantity || action.quantity || 1
-    const price = payload.unit_price ?? payload.price ?? 0
-    setCart((current) =>
-      current.some((item) => item.id === productId)
-        ? current.map((item) =>
-            item.id === productId
-              ? { ...item, quantity: qty, price }
-              : item
-          )
-        : [
-            ...current,
-            {
-              id: productId,
-              name: payload.product_name,
-              slug: payload.slug,
-              category: payload.category,
-              price,
-              quantity: qty,
-            },
-          ]
-    )
-    setToast(payload.summary || 'Item added to your bag.')
+  function handleApprovedAssistantAction() {
+    loadCart().catch(reportError)
+    setToast('Item added to your bag.')
     setCartOpen(true)
   }
 
@@ -961,9 +979,9 @@ function AppContent() {
         }
       />
       <Route path="/shop/:slug" element={<ProductDetail addToCart={addToCart} />} />
-      <Route path="/checkout" element={<Checkout />} />
+      <Route path="/checkout" element={<Checkout onComplete={() => setCart([])} />} />
     </Routes>
-    <CartDrawer open={cartOpen} close={() => setCartOpen(false)} items={cart} setItems={setCart} />
+    <CartDrawer open={cartOpen} close={() => setCartOpen(false)} items={cart} changeItem={changeItem} removeItem={removeItem} />
     {toast && <div className="app-toast" role="status">{toast}</div>}
     <AuthModal
       open={authOpen}
